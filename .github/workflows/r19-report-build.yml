@@ -1,0 +1,70 @@
+name: R19 report build
+
+on:
+  push:
+    branches:
+      - chatgpt/r19-evidence-bridge-20260831
+    paths-ignore:
+      - '_r19_analysis/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: chatgpt/r19-evidence-bridge-20260831
+          fetch-depth: 0
+      - name: Fetch and verify evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL='https://github.com/liulimengmeng-cmd/ginan/releases/download/zhang-r19-evidence-20260831/ZHANG_R19_EVIDENCE_V2_REUPLOAD.zip'
+          EXPECTED='5b78d69d7e46e147daad1774ae27076d65d91b89e5cc73476ff23c4d4048bc59'
+          rm -rf extracted _r19_analysis
+          curl -L --fail --retry 3 --retry-all-errors -o /tmp/r19.zip "$URL"
+          test "$(stat -c %s /tmp/r19.zip)" = '27223924'
+          printf '%s  %s\n' "$EXPECTED" /tmp/r19.zip | sha256sum -c -
+          mkdir extracted
+          unzip -q /tmp/r19.zip -d extracted
+          MANIFEST=$(find extracted -type f \( -name 'SHA256SUMS' -o -name 'SHA256SUMS.txt' \) | head -n1)
+          test -n "$MANIFEST"
+          (cd "$(dirname "$MANIFEST")" && sha256sum -c "$(basename "$MANIFEST")") | tee /tmp/internal_sha256.log
+          test "$(grep -c ': OK$' /tmp/internal_sha256.log)" = 88
+          ! grep -q ': FAILED$' /tmp/internal_sha256.log
+      - name: Analyze and synthesize
+        env:
+          R19_EVIDENCE_ROOT: extracted
+          R19_ANALYSIS_OUT: _r19_analysis
+        run: |
+          set -euo pipefail
+          python3 _r19_tools/analyze_evidence.py
+          python3 _r19_tools/synthesize_report.py
+          cp /tmp/internal_sha256.log _r19_analysis/internal_sha256.log
+          sha256sum /tmp/r19.zip > _r19_analysis/external_sha256.actual
+          stat -c '%s' /tmp/r19.zip > _r19_analysis/external_size.actual
+          find _r19_analysis -type f -printf '%P\t%s\n' | sort > _r19_analysis/generated_inventory.tsv
+      - name: Commit generated report to isolated branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'r19-evidence-bot'
+          git config user.email 'r19-evidence-bot@users.noreply.github.com'
+          git add _r19_analysis
+          if ! git diff --cached --quiet; then
+            git commit -m 'Generate R19 independent audit report [skip ci]'
+            git push origin HEAD:chatgpt/r19-evidence-bridge-20260831
+          fi
+      - name: Upload report bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: r19-independent-analysis
+          path: _r19_analysis
+          compression-level: 6
+          retention-days: 2
+          if-no-files-found: error
