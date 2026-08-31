@@ -1,0 +1,66 @@
+name: R19 evidence analysis
+
+on:
+  push:
+    branches:
+      - chatgpt/r19-evidence-bridge-20260831
+    paths-ignore:
+      - '_r19_analysis/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: chatgpt/r19-evidence-bridge-20260831
+          fetch-depth: 0
+
+      - name: Download, verify, and extract public evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL='https://github.com/liulimengmeng-cmd/ginan/releases/download/zhang-r19-evidence-20260831/ZHANG_R19_EVIDENCE_V2_REUPLOAD.zip'
+          EXPECTED='5b78d69d7e46e147daad1774ae27076d65d91b89e5cc73476ff23c4d4048bc59'
+          rm -rf extracted _r19_analysis
+          curl -L --fail --retry 3 --retry-all-errors -o /tmp/ZHANG_R19_EVIDENCE_V2_REUPLOAD.zip "$URL"
+          test "$(stat -c %s /tmp/ZHANG_R19_EVIDENCE_V2_REUPLOAD.zip)" = '27223924'
+          printf '%s  %s\n' "$EXPECTED" /tmp/ZHANG_R19_EVIDENCE_V2_REUPLOAD.zip | sha256sum -c -
+          mkdir extracted
+          unzip -q /tmp/ZHANG_R19_EVIDENCE_V2_REUPLOAD.zip -d extracted
+          MANIFEST=$(find extracted -type f \( -name 'SHA256SUMS' -o -name 'SHA256SUMS.txt' \) | head -n 1)
+          test -n "$MANIFEST"
+          (cd "$(dirname "$MANIFEST")" && sha256sum -c "$(basename "$MANIFEST")") | tee /tmp/internal_sha256.log
+          test "$(grep -c ': OK$' /tmp/internal_sha256.log)" = '88'
+          ! grep -q ': FAILED$' /tmp/internal_sha256.log
+
+      - name: Generate line-addressable audit outputs
+        shell: bash
+        env:
+          R19_EVIDENCE_ROOT: extracted
+          R19_ANALYSIS_OUT: _r19_analysis
+        run: |
+          set -euo pipefail
+          python3 _r19_tools/analyze_evidence.py
+          cp /tmp/internal_sha256.log _r19_analysis/internal_sha256.log
+          sha256sum /tmp/ZHANG_R19_EVIDENCE_V2_REUPLOAD.zip > _r19_analysis/external_sha256.actual
+          stat -c '%s' /tmp/ZHANG_R19_EVIDENCE_V2_REUPLOAD.zip > _r19_analysis/external_size.actual
+
+      - name: Commit audit outputs to isolated branch only
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'r19-evidence-bot'
+          git config user.email 'r19-evidence-bot@users.noreply.github.com'
+          git add _r19_analysis
+          if git diff --cached --quiet; then
+            echo 'No audit changes'
+            exit 0
+          fi
+          git commit -m 'Generate temporary R19 evidence audit index [skip ci]'
+          git push origin HEAD:chatgpt/r19-evidence-bridge-20260831
