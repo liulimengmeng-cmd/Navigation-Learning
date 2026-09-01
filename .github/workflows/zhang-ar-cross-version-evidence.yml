@@ -1,0 +1,58 @@
+name: Zhang AR cross-version evidence bridge
+
+on:
+  push:
+    branches:
+      - chatgpt/zhang-ar-cross-version-audit-20260901
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stage-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download and validate evidence archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL='https://litter.catbox.moe/iwsngo.gz'
+          OUT='ZHANG_AR_CROSS_VERSION_PRO_EVIDENCE_20260901.tar.gz'
+          curl -L --fail --retry 5 --retry-all-errors --connect-timeout 30 -o "$OUT" "$URL"
+          stat -c '%s' "$OUT" | tee external_size.actual
+          sha256sum "$OUT" | tee external_sha256.actual
+          file "$OUT" | tee external_file_type.txt
+          gzip -t "$OUT"
+          tar -tzf "$OUT" | sort > archive_members.txt
+          rm -rf extracted
+          mkdir extracted
+          tar -xzf "$OUT" -C extracted
+          find extracted -type f -printf '%P\t%s\n' | sort > extracted_inventory.tsv
+          MANIFEST=$(find extracted -type f \( -name 'SHA256SUMS' -o -name 'SHA256SUMS.txt' \) | head -n 1)
+          test -n "$MANIFEST"
+          printf '%s\n' "$MANIFEST" | tee manifest_location.txt
+          MANIFEST_DIR=$(dirname "$MANIFEST")
+          MANIFEST_NAME=$(basename "$MANIFEST")
+          (cd "$MANIFEST_DIR" && sha256sum -c "$MANIFEST_NAME") | tee internal_sha256.log
+          printf 'ok=%s\n' "$(grep -c ': OK$' internal_sha256.log || true)" | tee internal_sha256_counts.txt
+          printf 'failed=%s\n' "$(grep -c ': FAILED$' internal_sha256.log || true)" | tee -a internal_sha256_counts.txt
+          test "$(grep -c ': FAILED$' internal_sha256.log || true)" = '0'
+      - name: Upload verified raw bytes and validation evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhang-ar-cross-version-evidence-verified
+          path: |
+            ZHANG_AR_CROSS_VERSION_PRO_EVIDENCE_20260901.tar.gz
+            external_size.actual
+            external_sha256.actual
+            external_file_type.txt
+            archive_members.txt
+            extracted_inventory.tsv
+            manifest_location.txt
+            internal_sha256.log
+            internal_sha256_counts.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
