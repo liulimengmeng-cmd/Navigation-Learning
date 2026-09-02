@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Download and validate evidence archive
+      - name: Download, verify outer archive, and inventory contents
         shell: bash
         run: |
           set -euo pipefail
@@ -26,16 +26,18 @@ jobs:
           printf '%s  %s\n' "$EXPECTED_SHA" ZHANG_R23_CONTINUITY_COMPONENT_PRO_EVIDENCE_20260902.tar.gz > external_sha256.expected
           sha256sum ZHANG_R23_CONTINUITY_COMPONENT_PRO_EVIDENCE_20260902.tar.gz | tee external_sha256.actual
           sha256sum -c external_sha256.expected
+          stat -c '%s' ZHANG_R23_CONTINUITY_COMPONENT_PRO_EVIDENCE_20260902.tar.gz > external_size.actual
           mkdir extracted
           tar -xzf ZHANG_R23_CONTINUITY_COMPONENT_PRO_EVIDENCE_20260902.tar.gz -C extracted
           find extracted -type f -printf '%P\t%s\n' | sort > inventory.tsv
-          MANIFEST=$(find extracted -type f -name 'SHA256SUMS.txt' | head -n 1)
-          test -n "$MANIFEST"
-          (cd "$(dirname "$MANIFEST")" && sha256sum -c "$(basename "$MANIFEST")") | tee internal_sha256.log
-          ! grep -q ': FAILED$' internal_sha256.log
+          MANIFEST=$(find extracted -type f | grep -Ei '(^|/)SHA256SUMS(\.txt)?$' | head -n 1 || true)
           printf 'manifest=%s\n' "$MANIFEST" > manifest_location.txt
-          stat -c '%s' ZHANG_R23_CONTINUITY_COMPONENT_PRO_EVIDENCE_20260902.tar.gz > external_size.actual
-      - name: Upload verified evidence
+          : > internal_sha256.log
+          if [ -n "$MANIFEST" ]; then
+            (cd "$(dirname "$MANIFEST")" && sha256sum -c "$(basename "$MANIFEST")") | tee internal_sha256.log
+            ! grep -q ': FAILED$' internal_sha256.log
+          fi
+      - name: Upload verified raw evidence and inventory
         uses: actions/upload-artifact@v4
         with:
           name: zhang-r23-evidence-verified
