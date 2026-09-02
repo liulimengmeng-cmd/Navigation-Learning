@@ -1,0 +1,52 @@
+name: Zhang R23 evidence bridge
+
+on:
+  push:
+    branches:
+      - chatgpt/zhang-r23-evidence-bridge-20260902
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stage-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download and validate evidence archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL='https://github.com/liulimengmeng-cmd/ginan/releases/download/zhang-r23-continuity-evidence-20260902/ZHANG_R23_CONTINUITY_COMPONENT_PRO_EVIDENCE_20260902.tar.gz'
+          EXPECTED_SHA='df9bcccf5daeb69eb419c70bccb721a791623107b81856c1541a0110444488ca'
+          EXPECTED_SIZE='28303786'
+          curl -L --fail --retry 3 --retry-all-errors -o ZHANG_R23_CONTINUITY_COMPONENT_PRO_EVIDENCE_20260902.tar.gz "$URL"
+          test "$(stat -c %s ZHANG_R23_CONTINUITY_COMPONENT_PRO_EVIDENCE_20260902.tar.gz)" = "$EXPECTED_SIZE"
+          printf '%s  %s\n' "$EXPECTED_SHA" ZHANG_R23_CONTINUITY_COMPONENT_PRO_EVIDENCE_20260902.tar.gz > external_sha256.expected
+          sha256sum ZHANG_R23_CONTINUITY_COMPONENT_PRO_EVIDENCE_20260902.tar.gz | tee external_sha256.actual
+          sha256sum -c external_sha256.expected
+          mkdir extracted
+          tar -xzf ZHANG_R23_CONTINUITY_COMPONENT_PRO_EVIDENCE_20260902.tar.gz -C extracted
+          find extracted -type f -printf '%P\t%s\n' | sort > inventory.tsv
+          MANIFEST=$(find extracted -type f -name 'SHA256SUMS.txt' | head -n 1)
+          test -n "$MANIFEST"
+          (cd "$(dirname "$MANIFEST")" && sha256sum -c "$(basename "$MANIFEST")") | tee internal_sha256.log
+          ! grep -q ': FAILED$' internal_sha256.log
+          printf 'manifest=%s\n' "$MANIFEST" > manifest_location.txt
+          stat -c '%s' ZHANG_R23_CONTINUITY_COMPONENT_PRO_EVIDENCE_20260902.tar.gz > external_size.actual
+      - name: Upload verified evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhang-r23-evidence-verified
+          path: |
+            ZHANG_R23_CONTINUITY_COMPONENT_PRO_EVIDENCE_20260902.tar.gz
+            external_sha256.expected
+            external_sha256.actual
+            external_size.actual
+            internal_sha256.log
+            inventory.tsv
+            manifest_location.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
