@@ -1,0 +1,71 @@
+name: Zhang R23 source-driven audit index
+
+on:
+  push:
+    branches:
+      - chatgpt/zhang-r23-evidence-bridge-20260902
+    paths-ignore:
+      - '_r23_analysis/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: chatgpt/zhang-r23-evidence-bridge-20260902
+          fetch-depth: 0
+
+      - name: Download and verify original evidence archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL='https://github.com/liulimengmeng-cmd/ginan/releases/download/zhang-r23-continuity-evidence-20260902/ZHANG_R23_CONTINUITY_COMPONENT_PRO_EVIDENCE_20260902.tar.gz'
+          EXPECTED_SHA='df9bcccf5daeb69eb419c70bccb721a791623107b81856c1541a0110444488ca'
+          EXPECTED_SIZE='28303786'
+          rm -rf extracted _r23_analysis
+          curl -L --fail --retry 3 --retry-all-errors -o /tmp/r23.tar.gz "$URL"
+          test "$(stat -c %s /tmp/r23.tar.gz)" = "$EXPECTED_SIZE"
+          printf '%s  %s\n' "$EXPECTED_SHA" /tmp/r23.tar.gz | sha256sum -c -
+          mkdir extracted
+          tar -xzf /tmp/r23.tar.gz -C extracted
+          MANIFEST=$(find extracted -type f \( -name 'SHA256SUMS' -o -name 'SHA256SUMS.txt' \) | head -n 1)
+          test -n "$MANIFEST"
+          (cd "$(dirname "$MANIFEST")" && sha256sum -c "$(basename "$MANIFEST")") | tee /tmp/internal_sha256.log
+          ! grep -q ': FAILED$' /tmp/internal_sha256.log
+          printf '%s\n' "$MANIFEST" > /tmp/manifest_location.txt
+
+      - name: Generate line-addressable source and raw-evidence index
+        shell: bash
+        env:
+          R23_EVIDENCE_ROOT: extracted
+          R23_ANALYSIS_OUT: _r23_analysis
+        run: |
+          set -euo pipefail
+          python3 _r23_tools/analyze_r23.py
+          cp /tmp/internal_sha256.log _r23_analysis/internal_sha256.log
+          cp /tmp/manifest_location.txt _r23_analysis/manifest_location.txt
+          sha256sum /tmp/r23.tar.gz > _r23_analysis/external_sha256.actual
+          stat -c '%s' /tmp/r23.tar.gz > _r23_analysis/external_size.actual
+          printf 'manifest_entries=%s\n' "$(grep -c ': OK$' /tmp/internal_sha256.log)" > _r23_analysis/integrity_counts.txt
+          printf 'manifest_failures=%s\n' "$(grep -c ': FAILED$' /tmp/internal_sha256.log || true)" >> _r23_analysis/integrity_counts.txt
+          printf 'archive_files=%s\n' "$(find extracted -type f | wc -l)" >> _r23_analysis/integrity_counts.txt
+
+      - name: Commit isolated audit index
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'r23-evidence-bot'
+          git config user.email 'r23-evidence-bot@users.noreply.github.com'
+          git add _r23_analysis
+          if git diff --cached --quiet; then
+            echo 'No changes'
+            exit 0
+          fi
+          git commit -m 'Generate R23 raw-evidence audit index [skip ci]'
+          git push origin HEAD:chatgpt/zhang-r23-evidence-bridge-20260902
