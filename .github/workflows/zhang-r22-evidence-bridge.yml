@@ -1,0 +1,53 @@
+name: Zhang R22 evidence bridge
+
+on:
+  push:
+    branches:
+      - chatgpt/zhang-r22-evidence-bridge-20260902
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stage-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download and validate evidence archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL='https://tempfile.org/DQ2bzj1xbtW/download'
+          OUT='ZHANG_R22_JOINT_ILS_CONTINUITY_PRO_EVIDENCE_20260902.tar.gz'
+          curl -L --fail --retry 5 --retry-all-errors -o "$OUT" "$URL"
+          stat -c '%s' "$OUT" | tee external_size.actual
+          sha256sum "$OUT" | tee external_sha256.actual
+          file "$OUT" | tee file_type.txt
+          mkdir extracted
+          tar -xzf "$OUT" -C extracted
+          find extracted -type f -printf '%P\t%s\n' | sort > inventory.tsv
+          MANIFEST=$(find extracted -type f -name 'SHA256SUMS.txt' | head -n 1)
+          test -n "$MANIFEST"
+          printf 'manifest=%s\n' "$MANIFEST" | tee manifest_location.txt
+          (cd "$(dirname "$MANIFEST")" && sha256sum -c "$(basename "$MANIFEST")") | tee internal_sha256.log
+          PASS=$(grep -c ': OK$' internal_sha256.log || true)
+          FAIL=$(grep -c ': FAILED$' internal_sha256.log || true)
+          printf 'pass=%s\nfail=%s\n' "$PASS" "$FAIL" | tee internal_sha256_summary.txt
+          test "$FAIL" = '0'
+      - name: Upload verified raw bytes and validation evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhang-r22-evidence-verified
+          path: |
+            ZHANG_R22_JOINT_ILS_CONTINUITY_PRO_EVIDENCE_20260902.tar.gz
+            external_size.actual
+            external_sha256.actual
+            file_type.txt
+            inventory.tsv
+            manifest_location.txt
+            internal_sha256.log
+            internal_sha256_summary.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
