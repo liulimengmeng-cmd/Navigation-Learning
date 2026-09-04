@@ -1,0 +1,65 @@
+name: Zhang R25 evidence bridge
+
+on:
+  push:
+    branches:
+      - chatgpt/zhang-r25-evidence-bridge-20260904
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stage-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download manifest and reconstruct archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          MANIFEST_URL='https://github.com/liulimengmeng-cmd/ginan/releases/download/zhang-r25-evidence-20260904/r25-v2-download-manifest.json'
+          curl -L --fail --retry 3 --retry-all-errors -o r25-v2-download-manifest.json "$MANIFEST_URL"
+          python3 - <<'PY'
+          import hashlib, json, pathlib, subprocess
+          m=json.loads(pathlib.Path('r25-v2-download-manifest.json').read_text())
+          out=pathlib.Path(m['archive_name'])
+          with out.open('wb') as fout:
+              for i,p in enumerate(m['parts'],1):
+                  local=pathlib.Path(f"part{i:02d}.bin")
+                  subprocess.run(['curl','-L','--fail','--retry','3','--retry-all-errors','-o',str(local),p['url']],check=True)
+                  data=local.read_bytes()
+                  assert len(data)==p['size_bytes'], (p['name'],len(data),p['size_bytes'])
+                  got=hashlib.sha256(data).hexdigest()
+                  assert got==p['sha256'], (p['name'],got,p['sha256'])
+                  fout.write(data)
+          data=out.read_bytes()
+          assert len(data)==m['archive_size_bytes'], (len(data),m['archive_size_bytes'])
+          got=hashlib.sha256(data).hexdigest()
+          assert got==m['archive_sha256'], (got,m['archive_sha256'])
+          pathlib.Path('archive_sha256.actual').write_text(f"{got}  {out.name}\n")
+          pathlib.Path('archive_size.actual').write_text(str(len(data))+'\n')
+          PY
+          mkdir extracted
+          tar -xzf ZHANG_R25_CONTINUITY_PERFORMANCE_COMPONENT_EVIDENCE_V2_20260904.tar.gz -C extracted
+          find extracted -type f -printf '%P\t%s\n' | sort > inventory.tsv
+          MANIFEST=$(find extracted -type f \( -name 'SHA256SUMS' -o -name 'SHA256SUMS.txt' \) | head -n 1)
+          test -n "$MANIFEST"
+          (cd "$(dirname "$MANIFEST")" && sha256sum -c "$(basename "$MANIFEST")") | tee internal_sha256.log
+          ! grep -q ': FAILED$' internal_sha256.log
+          printf 'manifest=%s\n' "$MANIFEST" > internal_manifest_location.txt
+      - name: Upload verified archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhang-r25-evidence-verified
+          path: |
+            ZHANG_R25_CONTINUITY_PERFORMANCE_COMPONENT_EVIDENCE_V2_20260904.tar.gz
+            r25-v2-download-manifest.json
+            archive_sha256.actual
+            archive_size.actual
+            internal_sha256.log
+            internal_manifest_location.txt
+            inventory.tsv
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
