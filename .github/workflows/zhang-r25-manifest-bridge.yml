@@ -1,0 +1,36 @@
+name: Zhang R25 manifest bridge
+
+on:
+  push:
+    branches:
+      - chatgpt/zhang-r25-evidence-bridge-20260904
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stage-manifest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL='https://github.com/liulimengmeng-cmd/ginan/releases/download/zhang-r25-evidence-20260904/r25-v2-download-manifest.json'
+          curl -L --fail --retry 3 --retry-all-errors -o r25-v2-download-manifest.json "$URL"
+          stat -c '%s' r25-v2-download-manifest.json > manifest_size.txt
+          sha256sum r25-v2-download-manifest.json > manifest_sha256.txt
+          python3 -m json.tool r25-v2-download-manifest.json > manifest_pretty.json
+      - name: Upload manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: r25-download-manifest
+          path: |
+            r25-v2-download-manifest.json
+            manifest_pretty.json
+            manifest_size.txt
+            manifest_sha256.txt
+          if-no-files-found: error
+          retention-days: 1
